@@ -1,0 +1,20 @@
+[project]
+name = "langgraph-pract"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "bs4>=0.0.2",
+    "duckdb>=1.5.2",
+    "langchain-mcp-adapters>=0.2.2",
+    "langchain-openai>=1.2.1",
+    "langgraph>=1.2.0",
+    "langgraph-checkpoint-sqlite>=3.1.0",
+    "mcp[cli]>=1.27.1",
+    "numpy>=2.4.5",
+    "openai>=2.37.0",
+    "pypdf>=6.11.0",
+    "python-dotenv>=1.2.2",
+    "tavily-python>=0.7.24",
+]
