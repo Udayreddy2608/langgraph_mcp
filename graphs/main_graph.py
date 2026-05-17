@@ -2,11 +2,11 @@ import os
 import asyncio
 
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import interrupt, Command
 from langchain_core.messages import HumanMessage
 
-from openai import OpenAI
+from openai import OpenAI   
 from dotenv import load_dotenv
 
 
@@ -26,29 +26,28 @@ class ResearchGraph:
         self.graph = StateGraph(ResearchState)
         self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
         self.rag_subgraph = RAGGraph()
-        self.checkpointer = MemorySaver()
+        self.checkpointer = InMemorySaver()
 
-        self.mcp_agent = asyncio.get_event_loop().run_until_complete(build_mcp_subgraph())
+        self.mcp_agent = asyncio.run(build_mcp_subgraph())
 
         self._build_graph()
     
-    def _router_node(self, state: ResearchState):
+    async def _router_node(self, state: ResearchState):
         try:
             query = state['query']
             print("====== ROUTER NODE ======")
-            response = self.client.responses.parse(
-                model = "gpt-4.1-mini",
-                input= [
-                    {"role": "system", "content": ROUTER_PROMPT.format(query=query)}
-                ],
-                text_format = RouterResponse
+            response = await asyncio.to_thread(
+                self.client.responses.parse,
+                model="gpt-4.1-mini",
+                input=[{"role": "system", "content": ROUTER_PROMPT.format(query=query)}],
+                text_format=RouterResponse
             )
             print("router response: ", response.output_parsed.route)
             return {"router": response.output_parsed.route, "reason": response.output_parsed.reason}
         except Exception as e:
             print(e)
             return {"router": "rag", "reason": "fallback to rag"} 
-    
+        
     def _hitl_node(self,state:ResearchState):
         print("====== HITL NODE ======")
         decision = interrupt({
@@ -59,19 +58,19 @@ class ResearchGraph:
 
         return {"hitl_approved": decision == "approve"}
     
-    def _aggregator_node(self, state: ResearchState):
+    async def _aggregator_node(self, state: ResearchState):
         parts = []
-
         if state.get("retrieved_docs"):
             parts.append(f"RAG: {state.get('final_answer', '')}")
         if state.get("tool_results"):
             parts.append(f"TOOLS: {state['tool_results']}")
 
         user_content = "\n".join(parts) if parts else "No sources available."
-        
-        synthesis = self.client.responses.create(
-            model = "gpt-4.1-mini",
-            input= [
+
+        synthesis = await asyncio.to_thread(
+            self.client.responses.create,
+            model="gpt-4.1-mini",
+            input=[
                 {"role": "system", "content": AGGREGATOR_PROMPT.format(query=state["query"], sources=parts)},
                 {"role": "user", "content": user_content}
             ]
@@ -89,30 +88,15 @@ class ResearchGraph:
         else:
             return "rag_subgraph"
     
-    async def _mcp_node_async(self, state: ResearchState):
-        """
-        Async helper: invokes the create_react_agent (which uses async-only MCP tools).
-        """
-        agent_input = {"messages": [HumanMessage(content=state["query"])]}
-        agent_output = await self.mcp_agent.ainvoke(agent_input)
-        return agent_output
-
-    def _mcp_node(self, state: ResearchState):
-        """
-        Runs only when hitl_approved == True.
-        Invokes the create_react_agent subgraph with the query,
-        then extracts the final AI message and stores it in tool_results.
-
-        MCP tools are async-only (StructuredTool with _arun), so we bridge
-        the sync LangGraph node to async via asyncio.run().
-        """
+    async def _mcp_node(self, state: ResearchState):
         print("====== MCP NODE ======")
 
         if not state.get("hitl_approved"):
             print("[MCP] Skipped — not approved.")
             return {"tool_results": "Tool execution was not approved by the user."}
 
-        agent_output = asyncio.run(self._mcp_node_async(state))
+        agent_input = {"messages": [HumanMessage(content=state["query"])]}
+        agent_output = await self.mcp_agent.ainvoke(agent_input)
 
         final_message = agent_output["messages"][-1].content
         print(f"[MCP] Agent result: {final_message[:200]}...")
@@ -160,4 +144,4 @@ class ResearchGraph:
 
 if __name__ == "__main__":
     research_graph = ResearchGraph()
-    print(research_graph.run("gold price today in hyderabad"))
+    print(research_graph.run("On road price of XUV 7XO AX7L in Hyderabad?"))
